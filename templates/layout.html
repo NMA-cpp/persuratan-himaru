@@ -1,0 +1,41 @@
+{{define "layout"}}<!DOCTYPE html>
+<html lang="id"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{.Title}} - Persuratan HIMARU</title>
+<link rel="icon" href="/static/logo.jpeg">
+<style>
+:root{--ink:#14301a;--ac:#e0a800;--gr:#3f9a2c;--bl:#1f6aa5;--bad:#b3261e;--ln:#d9e2d6;--mut:#566858;--bg:#f4f7f2;--ok:#2e7d32}
+*{box-sizing:border-box}body{margin:0;font:15px/1.5 system-ui,sans-serif;background:var(--bg);color:var(--ink)}
+.app{display:grid;grid-template-columns:230px 1fr;min-height:100vh}
+aside{background:var(--ink);color:#fff;padding:20px 14px;border-right:4px solid var(--ac)}
+.brand{display:flex;flex-direction:column;align-items:center;gap:8px;font-weight:800;font-size:16px;margin-bottom:18px;text-align:center}
+.logo{width:120px;height:auto;background:#fff;border-radius:16px;padding:6px}
+aside a{display:block;color:#d3e3cf;text-decoration:none;padding:8px 12px;border-radius:8px;margin-bottom:2px}
+aside a:hover{background:rgba(255,255,255,.12)}aside a.on{background:var(--ac);color:var(--ink);font-weight:700}
+.wrap{display:flex;flex-direction:column;min-width:0}main{flex:1;padding:24px;max-width:1040px;width:100%}
+main a:not(.btn){color:var(--bl)}
+header.top{padding:12px 24px;background:#fff;border-bottom:3px solid var(--ac);display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap}
+footer{padding:14px 24px;color:var(--mut);font-size:13px;border-top:1px solid var(--ln)}
+h1{margin:0 0 16px}h2{font-size:17px;margin:22px 0 10px}.scroll{overflow-x:auto}
+table{width:100%;border-collapse:collapse;background:#fff;border:1px solid var(--ln)}
+th,td{padding:9px 11px;text-align:left;border-bottom:1px solid var(--ln);font-size:14px;vertical-align:top}th{background:#e8f1e4}
+small{display:block;color:var(--mut)}small.rv{color:var(--bad)}code{font-size:13px;color:var(--bl)}
+.btn{font:inherit;font-size:14px;border:1px solid var(--ln);background:#fff;border-radius:8px;padding:6px 11px;cursor:pointer;text-decoration:none;color:var(--ink);display:inline-block}
+.btn:hover{border-color:var(--gr)}
+.btn.p{background:var(--ac);border-color:var(--ac);color:var(--ink);font-weight:700}
+input,select,textarea{font:inherit;padding:8px 10px;border:1px solid var(--ln);border-radius:8px;width:100%}
+:focus-visible{outline:2px solid var(--bl);outline-offset:2px}
+.inl{display:flex;gap:6px;margin:0 0 6px;align-items:center;flex-wrap:wrap}.inl input,.inl select{width:auto}
+label{display:block;margin:12px 0 4px;color:var(--mut);font-size:13px}label.c{display:flex;gap:8px;align-items:center}label.c input{width:auto}
+.err{background:#fbe4e1;color:var(--bad);padding:10px;border-radius:8px}.card{background:#fff;border:1px solid var(--ln);border-radius:12px;padding:18px;margin-bottom:14px}
+.st{font-size:12px;font-weight:700;padding:2px 9px;border-radius:99px;background:#dcecf8;color:var(--bl)}.st.r{background:#fbe4e1;color:var(--bad)}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px;margin-bottom:18px}
+.stat{background:#fff;border:1px solid var(--ln);border-top:4px solid var(--gr);border-radius:12px;padding:14px}.stat b{font-size:28px;display:block}.stat.hot{border-color:var(--bad)}.stat.hot b{color:var(--bad)}
+.bar{display:flex;gap:8px;margin-bottom:14px;flex-wrap:wrap}.bar input{flex:1;min-width:160px}.bar select{width:auto}
+.ok{color:var(--ok);font-weight:700}.bad{color:var(--bad);font-weight:700}pre{white-space:pre-wrap;font:inherit;background:#eef4ea;padding:10px;border-radius:8px}
+@media(max-width:760px){.app{grid-template-columns:1fr}aside{padding:10px;border-right:0;border-bottom:4px solid var(--ac)}main{padding:14px}.brand{flex-direction:row;text-align:left;margin-bottom:10px}.logo{width:56px;border-radius:10px;padding:3px}}
+</style></head>
+<body><div class="app">
+{{template "sidebar" .}}
+<div class="wrap">{{template "header" .}}
+<main><h1>{{.Title}}</h1>{{template "content" .}}</main>
+{{template "footer" .}}</div></div></body></html>{{end}}

@@ -1,0 +1,3 @@
+{{define "header"}}<header class="top"><span><b>Himpunan Mahasiswa Rembang UNNES</b></span>
+<form action="/peran" method="get" class="inl"><label for="r" style="margin:0">Peran:</label>
+<select id="r" name="r">{{range .Roles}}<option {{if eq . $.Role}}selected{{end}}>{{.}}</option>{{end}}</select><button class="btn">Ganti</button></form></header>{{end}}

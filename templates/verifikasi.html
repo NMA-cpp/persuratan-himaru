@@ -1,0 +1,4 @@
+{{define "content"}}<div class="card"><form method="get" action="/verifikasi" class="inl"><input name="kode" value="{{.Kode}}" placeholder="Contoh: TTD-1A2B3C4D5E" aria-label="Kode TTD"><button class="btn p">Periksa</button></form>
+{{if .Hasil}}{{if .Hasil.Ada}}{{if .Hasil.Valid}}<p class="ok">VALID. Isi surat sama dengan saat ditandatangani.</p>{{else}}<p class="bad">TIDAK VALID. Isi surat berubah setelah ditandatangani.</p>{{end}}
+<p>Nomor <code>{{.Hasil.S.Nomor}}</code><br>Perihal: {{.Hasil.S.Perihal}}<br>Ditandatangani oleh {{.Hasil.S.TTDOleh}} pada {{.Hasil.S.TTDTgl}}</p>
+{{else}}<p class="bad">Kode tidak ditemukan. Tanda tangan ini tidak tercatat di sistem.</p>{{end}}{{end}}</div>{{end}}

@@ -1,0 +1,6 @@
+{{define "content"}}<div class="card"><b>Pemeriksaan nomor surat</b>
+<p>Nomor terakhir: <code>{{.St.Terakhir}}</code> | Nomor terbit: {{.St.Terbit}} |
+Terlewat: <span class="{{if .St.Terlewat}}bad{{else}}ok{{end}}">{{.St.Terlewat}}</span> |
+Ganda: <span class="{{if .St.Ganda}}bad{{else}}ok{{end}}">{{.St.Ganda}}</span></p>
+<a class="btn" href="/ekspor.csv">Unduh rekap (CSV)</a></div>
+{{template "cari" .}}{{template "tabel" .}}{{end}}

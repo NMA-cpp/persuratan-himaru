@@ -1,0 +1,10 @@
+{{define "sidebar"}}<aside><div class="brand"><img class="logo" src="/static/logo.jpeg" alt="Logo HIMARU"><span>Sistem Persuratan</span></div>
+<a href="/ringkasan" {{if eq .Active "ringkasan"}}class="on"{{end}}>Ringkasan{{if .St.Telat}} ({{.St.Telat}} terlambat){{end}}</a>
+<a href="/surat" {{if eq .Active "surat"}}class="on"{{end}}>Surat keluar</a>
+<a href="/masuk" {{if eq .Active "masuk"}}class="on"{{end}}>Surat masuk</a>
+<a href="/arsip" {{if eq .Active "arsip"}}class="on"{{end}}>Buku agenda dan arsip</a>
+<a href="/template" {{if eq .Active "template"}}class="on"{{end}}>Template dan serah terima</a>
+<a href="/verifikasi" {{if eq .Active "verif"}}class="on"{{end}}>Verifikasi TTD</a>
+<a href="/log" {{if eq .Active "log"}}class="on"{{end}}>Riwayat aktivitas</a>
+<a href="/sampah" {{if eq .Active "sampah"}}class="on"{{end}}>Sampah ({{.St.Sampah}})</a>
+</aside>{{end}}

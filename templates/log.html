@@ -1,0 +1,2 @@
+{{define "content"}}<p>Setiap perubahan tercatat: siapa, kapan, dan apa.</p><div class="scroll"><table><tr><th>Waktu</th><th>Peran</th><th>Aktivitas</th></tr>
+{{range .Logs}}<tr><td>{{.T.Format "02-01-2006 15:04"}}</td><td>{{.U}}</td><td>{{.A}}</td></tr>{{else}}<tr><td colspan="3">Belum ada aktivitas.</td></tr>{{end}}</table></div>{{end}}
