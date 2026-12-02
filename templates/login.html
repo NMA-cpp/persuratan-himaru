@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Masuk - Persuratan HIMARU</title>
+<link rel="icon" href="/static/logo.jpeg">
+<style>
+:root{--ink:#14301a;--ac:#e0a800;--gr:#3f9a2c;--bl:#1f6aa5;--bad:#b3261e;--ln:#d9e2d6;--mut:#566858;--bg:#f4f7f2}
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;padding:16px;font:15px/1.5 system-ui,sans-serif;background:var(--bg);color:var(--ink)}
+.box{width:100%;max-width:400px;background:#fff;border:1px solid var(--ln);border-top:5px solid var(--ac);border-radius:14px;padding:28px 24px;box-shadow:0 8px 24px rgba(20,48,26,.08)}
+.brand{display:flex;flex-direction:column;align-items:center;gap:10px;text-align:center;margin-bottom:20px}
+.logo{width:84px;height:auto;border-radius:12px}
+h1{font-size:20px;margin:0}
+.sub{color:var(--mut);font-size:13px;margin:0}
+label{display:block;margin:12px 0 4px;color:var(--mut);font-size:13px;font-weight:600}
+input{font:inherit;padding:10px 12px;border:1px solid var(--ln);border-radius:8px;width:100%}
+input:focus-visible{outline:2px solid var(--bl);outline-offset:1px}
+.btn{margin-top:18px;width:100%;font:inherit;font-weight:700;padding:10px 14px;border:0;border-radius:8px;background:var(--ac);color:var(--ink);cursor:pointer}
+.btn:hover{filter:brightness(.96)}
+.err{background:#fbe4e1;color:var(--bad);padding:10px 12px;border-radius:8px;font-size:14px;margin-bottom:12px}
+.foot{margin-top:18px;text-align:center;font-size:12px;color:var(--mut)}
+</style>
+</head>
+<body>
+<div class="box">
+  <div class="brand">
+    <img class="logo" src="/static/logo.jpeg" alt="Logo HIMARU">
+    <h1>Sistem Persuratan HIMARU</h1>
+    <p class="sub">Himpunan Mahasiswa Rembang UNNES</p>
+  </div>
+  {{if .Err}}<div class="err">{{.Err}}</div>{{end}}
+  <form method="post" action="/login">
+    <label for="username">Username</label>
+    <input id="username" name="username" value="{{.Username}}" autocomplete="username" required autofocus>
+    <label for="password">Password</label>
+    <input id="password" type="password" name="password" autocomplete="current-password" required>
+    <button class="btn" type="submit">Masuk</button>
+  </form>
+  <p class="foot">Gunakan akun resmi pengurus HIMARU.</p>
+</div>
+</body>
+</html>

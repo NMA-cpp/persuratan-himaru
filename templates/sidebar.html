@@ -6,5 +6,5 @@
 <a href="/template" {{if eq .Active "template"}}class="on"{{end}}>Template dan serah terima</a>
 <a href="/verifikasi" {{if eq .Active "verif"}}class="on"{{end}}>Verifikasi TTD</a>
 <a href="/log" {{if eq .Active "log"}}class="on"{{end}}>Riwayat aktivitas</a>
-<a href="/sampah" {{if eq .Active "sampah"}}class="on"{{end}}>Sampah ({{.St.Sampah}})</a>
+{{if eq .Role "Sekretaris"}}<a href="/sampah" {{if eq .Active "sampah"}}class="on"{{end}}>Sampah ({{.St.Sampah}})</a>{{end}}
 </aside>{{end}}

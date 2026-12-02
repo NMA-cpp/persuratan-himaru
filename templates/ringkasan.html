@@ -1,7 +1,14 @@
-{{define "content"}}<div class="stats">
-<div class="stat"><b>{{.St.Total}}</b>Total surat tercatat</div>
+{{define "content"}}
+<form class="bar" method="get" action="/ringkasan">
+{{template "periode" .}}
+<button class="btn">Terapkan periode</button>
+{{if or .Bulan .Tahun}}<a class="btn" href="/ringkasan">Reset</a>{{end}}
+</form>
+<div class="stats">
+<div class="stat"><b>{{.St.Total}}</b>Total surat aktif ({{.St.Masuk}} masuk, {{.St.Keluar}} keluar)</div>
 <div class="stat {{if .St.BelumDisposisi}}hot{{end}}"><b>{{.St.BelumDisposisi}}</b>Surat masuk belum didisposisi</div>
 <div class="stat {{if .St.BelumTTD}}hot{{end}}"><b>{{.St.BelumTTD}}</b>Surat keluar belum ditandatangani</div>
 <div class="stat {{if .St.Telat}}hot{{end}}"><b>{{.St.Telat}}</b>Melewati batas waktu</div>
-<div class="stat"><b>{{.St.MenungguBalasan}}</b>Menunggu balasan pihak luar</div></div>
+<div class="stat"><b>{{.St.MenungguBalasan}}</b>Menunggu balasan pihak luar</div>
+</div>
 <h2>Perlu tindakan</h2>{{template "tabel" .}}{{end}}

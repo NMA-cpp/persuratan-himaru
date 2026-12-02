@@ -1,18 +1,56 @@
 {{define "aksi"}}{{if .BisaUbah}}<a class="btn" href="/surat/form?id={{.ID}}">Ubah</a> {{end}}
-{{range .Opsi}}<form class="inl" method="post" action="/surat/aksi"><input type="hidden" name="id" value="{{$.ID}}"><input type="hidden" name="aksi" value="{{.Kode}}">
+{{range .Opsi}}<form class="inl" method="post" action="/surat/aksi"{{if eq .Kode "hapus"}} onsubmit="return confirm('Pindahkan surat ini ke sampah?')"{{end}}>
+<input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+<input type="hidden" name="id" value="{{$.ID}}">
+<input type="hidden" name="aksi" value="{{.Kode}}">
 {{if eq .Kode "revisi"}}<input name="catatan" placeholder="Catatan revisi" required>{{end}}
 {{if eq .Kode "disposisi"}}<select name="divisi"><option>PSDM</option><option>KESMA</option><option>Medinfo</option></select>{{end}}
-<button class="btn {{if or (eq .Kode "setujui") (eq .Kode "ttd")}}p{{end}}">{{.Label}}</button></form>{{end}}{{end}}
+<button class="btn {{if or (eq .Kode "setujui") (eq .Kode "ttd")}}p{{end}}{{if eq .Kode "hapus"}} bad-btn{{end}}">{{.Label}}</button></form>{{end}}{{end}}
+
+{{define "periode"}}
+<select name="bulan" aria-label="Bulan">
+<option value="">Semua bulan</option>
+<option value="01" {{if eq .Bulan "01"}}selected{{end}}>Januari</option>
+<option value="02" {{if eq .Bulan "02"}}selected{{end}}>Februari</option>
+<option value="03" {{if eq .Bulan "03"}}selected{{end}}>Maret</option>
+<option value="04" {{if eq .Bulan "04"}}selected{{end}}>April</option>
+<option value="05" {{if eq .Bulan "05"}}selected{{end}}>Mei</option>
+<option value="06" {{if eq .Bulan "06"}}selected{{end}}>Juni</option>
+<option value="07" {{if eq .Bulan "07"}}selected{{end}}>Juli</option>
+<option value="08" {{if eq .Bulan "08"}}selected{{end}}>Agustus</option>
+<option value="09" {{if eq .Bulan "09"}}selected{{end}}>September</option>
+<option value="10" {{if eq .Bulan "10"}}selected{{end}}>Oktober</option>
+<option value="11" {{if eq .Bulan "11"}}selected{{end}}>November</option>
+<option value="12" {{if eq .Bulan "12"}}selected{{end}}>Desember</option>
+</select>
+<select name="tahun" aria-label="Tahun">
+<option value="">Semua tahun</option>
+{{range .Tahuns}}<option value="{{.}}" {{if eq . $.Tahun}}selected{{end}}>{{.}}</option>{{end}}
+</select>
+{{end}}
 
 {{define "cari"}}<form class="bar" method="get" action=""><input name="q" value="{{.Q}}" placeholder="Cari nomor, perihal, pihak surat" aria-label="Cari">
-<select name="kegiatan" aria-label="Kegiatan"><option value="">Semua kegiatan</option>{{range .Kegs}}<option {{if eq . $.Kegiatan}}selected{{end}}>{{.}}</option>{{end}}</select><button class="btn">Cari</button></form>{{end}}
+<select name="kegiatan" aria-label="Kegiatan"><option value="">Semua kegiatan</option>{{range .Kegs}}<option {{if eq . $.Kegiatan}}selected{{end}}>{{.}}</option>{{end}}</select>
+{{template "periode" .}}
+<button class="btn">Cari</button></form>{{end}}
 
 {{define "tabel"}}<div class="scroll"><table><tr><th>Nomor</th><th>Perihal</th><th>Pihak</th><th>Status</th><th>Tanggal</th><th>Aksi</th></tr>
-{{range .Rows}}<tr>
+{{range .Rows}}{{$row := .}}<tr>
 <td>{{if .Nomor}}<code>{{.Nomor}}</code>{{else}}<i>{{if eq .Arah "masuk"}}surat masuk{{else}}belum bernomor{{end}}</i>{{end}}</td>
-<td>{{.Perihal}}<small>{{.Kegiatan}}</small>{{if .Berkas}}<small><a href="/berkas/{{.Berkas}}">Lihat lampiran</a></small>{{end}}{{if .Catatan}}<small class="rv">Catatan revisi: {{.Catatan}}</small>{{end}}</td>
+<td><a href="/surat/detail?id={{.ID}}"><b>{{.Perihal}}</b></a><small>{{.Kegiatan}}{{if .DibuatOlehNama}} &bull; Pengaju: {{.DibuatOlehNama}}{{end}}</small>{{if .Berkas}}<small><a href="/berkas/{{.Berkas}}?mode=download">Unduh lampiran</a></small>{{end}}{{if .Catatan}}<small class="rv">Catatan revisi: {{.Catatan}}</small>{{end}}</td>
 <td>{{.Pihak}}</td>
-<td><span class="st">{{.Status}}</span>{{if .Telat}} <span class="st r">Terlambat {{.Tunggu}}</span>{{else if .Menunggu}}<small>Menunggu {{.Tunggu}} (batas {{.BatasTeks}})</small>{{end}}
-{{if .TTD}}<small>TTD <a href="/verifikasi?kode={{.TTD}}">{{.TTD}}</a></small>{{end}}{{if .Disposisi}}<small>Disposisi: {{.Disposisi}}</small>{{end}}{{if eq .Status "Terkirim"}}<small>Balasan: {{if .Balasan}}sudah diterima{{else}}belum{{end}}</small>{{end}}</td>
-<td>{{.Tgl}}</td><td>{{template "aksi" .}}</td></tr>
+<td><span class="st {{if eq .Status "Revisi"}}r{{else if or (eq .Status "Terkirim") (eq .Status "Selesai")}}g{{end}}">{{.Status}}</span><small>{{.ArtiStatus}}</small>{{if .Telat}} <span class="st r">Terlambat {{.Tunggu}}</span>{{else if .Menunggu}}<small>Menunggu {{.Tunggu}} (batas {{.BatasTeks}})</small>{{end}}
+{{if .TTD}}<small>TTD <a href="/verifikasi?kode={{.TTD}}">{{.TTD}}</a></small>{{end}}{{if .Disposisi}}<small>Disposisi: {{.Disposisi}}</small>{{end}}{{if eq .Status "Terkirim"}}<small>Balasan: {{.BalasanLabel}}</small>{{end}}</td>
+<td>{{.Tgl}}</td><td>
+<a class="btn" href="/surat/detail?id={{$row.ID}}">Detail</a>
+{{if $row.BisaUbah}}<a class="btn" href="/surat/form?id={{$row.ID}}">Ubah</a> {{end}}
+{{range $row.Opsi}}<form class="inl" method="post" action="/surat/aksi"{{if eq .Kode "hapus"}} onsubmit="return confirm('Pindahkan surat ini ke sampah?')"{{end}}>
+<input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+<input type="hidden" name="id" value="{{$row.ID}}">
+<input type="hidden" name="aksi" value="{{.Kode}}">
+{{if eq .Kode "revisi"}}<input name="catatan" placeholder="Catatan revisi" required>{{end}}
+{{if eq .Kode "disposisi"}}<select name="divisi"><option>PSDM</option><option>KESMA</option><option>Medinfo</option></select>{{end}}
+{{if eq .Kode "balasan"}}<select name="balasan_status"><option value="tidak_perlu" {{if eq $row.BalasanStatus "tidak_perlu"}}selected{{end}}>Tidak diperlukan</option><option value="menunggu" {{if eq $row.BalasanStatus "menunggu"}}selected{{end}}>Menunggu balasan</option><option value="sudah" {{if eq $row.BalasanStatus "sudah"}}selected{{end}}>Sudah dibalas</option></select>{{end}}
+<button class="btn {{if or (eq .Kode "setujui") (eq .Kode "ttd")}}p{{end}}{{if eq .Kode "hapus"}} bad-btn{{end}}">{{.Label}}</button></form>{{end}}
+</td></tr>
 {{else}}<tr><td colspan="6">Tidak ada data.</td></tr>{{end}}</table></div>{{end}}

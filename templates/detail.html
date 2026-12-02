@@ -1,0 +1,103 @@
+{{define "content"}}
+{{$d := .Detail}}
+<p><a class="btn" href="{{if eq $d.Arah "masuk"}}/masuk{{else}}/surat{{end}}">&larr; Kembali ke daftar</a></p>
+
+<div class="card">
+  <h2>{{if $d.Nomor}}<code>{{$d.Nomor}}</code> &mdash; {{end}}{{$d.Perihal}}</h2>
+  <p>
+    <span class="st {{if eq $d.Status "Revisi"}}r{{else if or (eq $d.Status "Terkirim") (eq $d.Status "Selesai")}}g{{end}}">{{$d.Status}}</span>
+    {{if $d.Telat}} <span class="st r">Terlambat {{$d.Tunggu}}</span>{{end}}
+    {{if $d.Deleted}} <span class="st r">Di Sampah</span>{{end}}
+  </p>
+  <p><b>Arti status:</b> {{$d.ArtiStatus}}<br><b>Tindakan berikutnya:</b> {{$d.TindakanBerikutnya}}</p>
+
+  <div class="scroll">
+    <table>
+      <tr><th style="width:200px">Arah</th><td>{{if eq $d.Arah "masuk"}}Surat Masuk{{else}}Surat Keluar{{end}}</td></tr>
+      <tr><th>{{if eq $d.Arah "masuk"}}Pengirim{{else}}Tujuan Surat{{end}}</th><td>{{$d.Pihak}}{{if $d.AlamatTujuan}}<small>{{$d.AlamatTujuan}}</small>{{end}}</td></tr>
+      <tr><th>Kegiatan</th><td>{{$d.Kegiatan}}{{if $d.TanggalKegiatan}} &mdash; {{$d.TanggalKegiatan}}{{end}}{{if $d.TempatKegiatan}} ({{$d.TempatKegiatan}}){{end}}</td></tr>
+      {{if $d.Jenis}}<tr><th>Jenis / Kode Template</th><td><code>{{$d.Jenis}}</code>{{if $d.TemplateVersi}} <small>Versi template: {{$d.TemplateVersi}}</small>{{end}}</td></tr>{{end}}
+      {{if $d.DibuatOlehNama}}<tr><th>Pembuat / Pengaju</th><td>{{$d.DibuatOlehNama}}</td></tr>{{end}}
+      <tr><th>Tanggal Dibuat</th><td>{{$d.Tgl}}</td></tr>
+      {{if $d.Catatan}}<tr><th>Catatan Revisi</th><td class="bad">{{$d.Catatan}}</td></tr>{{end}}
+      {{if $d.Disposisi}}<tr><th>Disposisi</th><td><b>{{$d.Disposisi}}</b></td></tr>{{end}}
+      {{if eq $d.Status "Terkirim"}}<tr><th>Status Balasan Pihak Luar</th><td><b>{{$d.BalasanLabel}}</b></td></tr>{{end}}
+      {{if $d.TTD}}<tr><th>Tanda Tangan</th><td><code>{{$d.TTD}}</code> oleh {{$d.TTDOleh}} pada {{$d.TTDTgl}} (<a href="/verifikasi?kode={{$d.TTD}}">Verifikasi</a>)</td></tr>{{end}}
+    </table>
+  </div>
+
+  {{if $d.Isi}}
+  <h2>Isi Surat</h2>
+  <pre>{{$d.Isi}}</pre>
+  {{end}}
+
+  <h2>Tindakan</h2>
+  <div class="inl">
+    {{if $d.BisaUbah}}<a class="btn" href="/surat/form?id={{$d.ID}}">Ubah</a>{{end}}
+    {{range $d.Opsi}}
+    <form class="inl" method="post" action="/surat/aksi"{{if eq .Kode "hapus"}} onsubmit="return confirm('Pindahkan surat ini ke sampah?')"{{end}}>
+      <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+      <input type="hidden" name="id" value="{{$d.ID}}">
+      <input type="hidden" name="aksi" value="{{.Kode}}">
+      {{if eq .Kode "revisi"}}<input name="catatan" placeholder="Catatan revisi" required>{{end}}
+      {{if eq .Kode "disposisi"}}<select name="divisi"><option>PSDM</option><option>KESMA</option><option>Medinfo</option></select>{{end}}
+      {{if eq .Kode "balasan"}}<select name="balasan_status">
+        <option value="tidak_perlu" {{if eq $d.BalasanStatus "tidak_perlu"}}selected{{end}}>Tidak diperlukan</option>
+        <option value="menunggu" {{if eq $d.BalasanStatus "menunggu"}}selected{{end}}>Menunggu balasan</option>
+        <option value="sudah" {{if eq $d.BalasanStatus "sudah"}}selected{{end}}>Sudah dibalas</option>
+      </select>{{end}}
+      <button class="btn {{if or (eq .Kode "setujui") (eq .Kode "ttd")}}p{{end}}{{if eq .Kode "hapus"}} bad-btn{{end}}">{{.Label}}</button>
+    </form>
+    {{end}}
+  </div>
+</div>
+
+<div class="card">
+  <h2>Dokumen &amp; Lampiran</h2>
+  {{if $d.Berkas}}
+    <p>Berkas utama: <code>{{$d.Berkas}}</code> ({{$d.BerkasExt}})</p>
+    <div class="inl">
+      <a class="btn p" href="/berkas/{{$d.Berkas}}?mode=download">Unduh Berkas Asli</a>
+      {{if $d.BerkasPreview}}
+        <a class="btn" href="/berkas/{{$d.BerkasPreview}}?mode=preview" target="_blank" rel="noopener">Buka Preview PDF</a>
+        <a class="btn" href="/berkas/{{$d.BerkasPreview}}?mode=download">Unduh PDF</a>
+      {{else if $d.HasPreview}}
+        <a class="btn" href="/berkas/{{$d.Berkas}}?mode=preview" target="_blank" rel="noopener">Buka Preview</a>
+      {{end}}
+      {{if $d.BerkasSebelumnya}}
+        <a class="btn" href="/berkas/{{$d.BerkasSebelumnya}}?mode=download">Unduh Versi Sebelumnya</a>
+      {{end}}
+    </div>
+    {{if $d.BerkasPreview}}
+      <div style="margin-top:12px"><iframe src="/berkas/{{$d.BerkasPreview}}?mode=preview" title="Preview PDF" style="width:100%;height:480px;border:1px solid var(--ln);border-radius:8px"></iframe></div>
+    {{else if eq $d.BerkasExt ".pdf"}}
+      <div style="margin-top:12px"><iframe src="/berkas/{{$d.Berkas}}?mode=preview" title="Preview PDF" style="width:100%;height:480px;border:1px solid var(--ln);border-radius:8px"></iframe></div>
+    {{else if or (eq $d.BerkasExt ".jpg") (eq $d.BerkasExt ".jpeg") (eq $d.BerkasExt ".png")}}
+      <div style="margin-top:12px"><img src="/berkas/{{$d.Berkas}}?mode=preview" alt="Preview lampiran" style="max-width:100%;max-height:480px;border:1px solid var(--ln);border-radius:8px"></div>
+    {{else}}
+      <p><small>Preview langsung belum tersedia untuk format <code>{{$d.BerkasExt}}</code> (konverter PDF tidak tersedia atau gagal). Berkas asli tetap dapat diunduh melalui tombol di atas.</small></p>
+    {{end}}
+  {{else}}
+    <p><small>Belum ada berkas atau dokumen DOCX yang dilampirkan.</small></p>
+  {{end}}
+</div>
+
+<div class="card">
+  <h2>Riwayat Status &amp; Tindakan</h2>
+  <div class="scroll">
+    <table>
+      <tr><th>Waktu</th><th>Perubahan Status</th><th>Pelaku</th><th>Catatan</th></tr>
+      {{range .Riwayats}}
+      <tr>
+        <td>{{.Waktu.Format "02-01-2006 15:04"}}</td>
+        <td>{{if .StatusLama}}{{.StatusLama}} &rarr; {{end}}<b>{{.StatusBaru}}</b></td>
+        <td>{{.PenggunaNama}} <small>{{.PenggunaPeran}}</small></td>
+        <td>{{if .Catatan}}{{.Catatan}}{{else}}-{{end}}</td>
+      </tr>
+      {{else}}
+      <tr><td colspan="4">Belum ada riwayat status tercatat.</td></tr>
+      {{end}}
+    </table>
+  </div>
+</div>
+{{end}}
