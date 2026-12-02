@@ -1,13 +1,23 @@
 {{define "content"}}<div class="card">{{if .Err}}<p class="err">{{.Err}}</p>{{end}}
 <form method="post" action="/surat/simpan" enctype="multipart/form-data">
+<input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
 <input type="hidden" name="id" value="{{.Form.ID}}"><input type="hidden" name="arah" value="{{.Form.Arah}}">
 {{if eq .Form.Arah "keluar"}}{{if not .Form.ID}}<p>Muat template: {{range .Tpls}}<a class="btn" href="/surat/form?tpl={{.Kode}}">{{.Nama}}</a> {{end}}</p>{{end}}{{end}}
-<label for="perihal">Perihal</label><input id="perihal" name="perihal" value="{{.Form.Perihal}}">
-<label for="pihak">{{if eq .Form.Arah "masuk"}}Pengirim{{else}}Tujuan surat{{end}}</label><input id="pihak" name="pihak" value="{{.Form.Pihak}}">
+<label for="perihal">Perihal</label><input id="perihal" name="perihal" value="{{.Form.Perihal}}" required>
+<label for="pihak">{{if eq .Form.Arah "masuk"}}Pengirim{{else}}Tujuan surat{{end}}</label><input id="pihak" name="pihak" value="{{.Form.Pihak}}" required>
 <label for="kegiatan">Kegiatan</label><select id="kegiatan" name="kegiatan">{{range .Kegs}}<option {{if eq . $.Form.Kegiatan}}selected{{end}}>{{.}}</option>{{end}}</select>
-{{if eq .Form.Arah "keluar"}}<label for="jenis">Jenis surat (menentukan kode nomor)</label><select id="jenis" name="jenis">{{range .Tpls}}<option value="{{.Kode}}" {{if eq .Kode $.Form.Jenis}}selected{{end}}>{{.Nama}} ({{.Kode}})</option>{{end}}</select>
+{{if eq .Form.Arah "keluar"}}
+<label for="jenis">Jenis surat (menentukan kode nomor &amp; template Word)</label><select id="jenis" name="jenis">{{range .Tpls}}<option value="{{.Kode}}" {{if eq .Kode $.Form.Jenis}}selected{{end}}>{{.Nama}} ({{.Kode}})</option>{{end}}</select>
+<label for="alamat_tujuan">Alamat tujuan (opsional, untuk template Word)</label><input id="alamat_tujuan" name="alamat_tujuan" value="{{.Form.AlamatTujuan}}">
+<label for="tanggal_kegiatan">Tanggal kegiatan (opsional, untuk template Word)</label><input id="tanggal_kegiatan" name="tanggal_kegiatan" value="{{.Form.TanggalKegiatan}}" placeholder="Contoh: 12 Desember 2026">
+<label for="tempat_kegiatan">Tempat kegiatan (opsional, untuk template Word)</label><input id="tempat_kegiatan" name="tempat_kegiatan" value="{{.Form.TempatKegiatan}}">
+<label for="nama_penandatangan">Nama penandatangan (opsional)</label><input id="nama_penandatangan" name="nama_penandatangan" value="{{.Form.NamaPenandatangan}}">
+<label for="jabatan_penandatangan">Jabatan penandatangan (opsional)</label><input id="jabatan_penandatangan" name="jabatan_penandatangan" value="{{.Form.JabatanPenandatangan}}" placeholder="Ketua Umum HIMARU">
 <label for="isi">Isi surat</label><textarea id="isi" name="isi" rows="9">{{.Form.Isi}}</textarea>
-<label class="c"><input type="checkbox" name="birokrasi" {{if .Form.Birokrasi}}checked{{end}}> Perlu persetujuan birokrasi (batas waktu 48 jam, bukan 2 jam)</label>{{end}}
-<label for="berkas">{{if eq .Form.Arah "masuk"}}Scan surat masuk{{else}}Lampiran (proposal, dokumen panitia){{end}}</label><input id="berkas" type="file" name="berkas">
-{{if eq .Form.Arah "keluar"}}<p><small>Nomor surat dibuat otomatis berurutan saat Ketua menyetujui.</small></p>{{end}}
+<label class="c"><input type="checkbox" name="birokrasi" {{if .Form.Birokrasi}}checked{{end}}> Perlu persetujuan birokrasi (batas waktu 48 jam, bukan 2 jam)</label>
+<label class="c"><input type="checkbox" name="buat_docx" {{if not .Form.ID}}checked{{end}}> Buat/perbarui dokumen Word (.docx) dari template dummy sementara (jika tidak mengunggah berkas sendiri)</label>
+{{end}}
+{{if .Form.Berkas}}<p><small>Lampiran tersimpan saat ini: <code>{{.Form.Berkas}}</code> (<a href="/berkas/{{.Form.Berkas}}?mode=download">Unduh</a>). Biarkan unggahan kosong dan opsi buat DOCX tidak dicentang untuk mempertahankan lampiran ini.</small></p>{{end}}
+<label for="berkas">{{if eq .Form.Arah "masuk"}}Scan surat masuk{{else}}Lampiran unggahan sendiri (opsional: proposal, dokumen panitia){{end}} <small style="display:inline">(PDF, JPG, PNG, DOC, DOCX; maks. 5 MB)</small></label><input id="berkas" type="file" name="berkas" accept=".pdf,.jpg,.jpeg,.png,.doc,.docx">
+{{if eq .Form.Arah "keluar"}}<p><small>Nomor surat dibuat otomatis berurutan saat Ketua menyetujui. Template Word yang digunakan bersifat dummy sementara.</small></p>{{end}}
 <button class="btn p">Simpan</button> <a class="btn" href="/ringkasan">Batal</a></form></div>{{end}}

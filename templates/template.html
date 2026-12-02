@@ -1,9 +1,14 @@
 {{define "content"}}<div class="card"><b>Paket serah terima kepengurusan</b>
 <p>{{.St.Total}} surat aktif, {{.St.Templat}} template, {{.St.Sampah}} arsip di sampah. Semua tersimpan di sistem sehingga pengurus baru tidak mulai dari nol.</p>
-<a class="btn p" href="/ekspor.csv">Unduh rekap arsip (CSV)</a></div>
+<div class="inl">
+{{if ne .Role "Panitia"}}<a class="btn p" href="/ekspor.csv">Unduh rekap arsip (CSV)</a>{{end}}
+{{if eq .Role "Sekretaris"}}<form method="post" action="/backup" class="inl" style="margin:0"><input type="hidden" name="csrf_token" value="{{.CSRFToken}}"><button class="btn" type="submit">Unduh backup database (.db)</button></form>{{end}}
+</div></div>
 <h2>Template surat</h2>
-{{range .Tpls}}<div class="card"><b>{{.Nama}}</b> <code>{{.Kode}}</code><pre>{{.Isi}}</pre>{{if ne $.Role "Panitia"}}{{end}}<a class="btn" href="/surat/form?tpl={{.Kode}}">Pakai template</a></div>{{end}}
-{{if ne .Role "Panitia"}}<h2>Tambah atau ubah template</h2><div class="card"><form method="post" action="/template/simpan">
+{{range .Tpls}}<div class="card"><b>{{.Nama}}</b> <code>{{.Kode}}</code><pre>{{.Isi}}</pre><a class="btn" href="/surat/form?tpl={{.Kode}}">Pakai template</a></div>{{end}}
+{{if eq .Role "Sekretaris"}}<h2>Tambah atau ubah template</h2><div class="card"><form method="post" action="/template/simpan">
+<input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+<p><small>Catatan: template baru di sini menambah teks isi surat. Untuk pembuatan dokumen Word otomatis, file <code>templates_docx/&lt;KODE&gt;.docx</code> harus tersedia (5 template dummy bawaan: <code>UMM</code>, <code>UND</code>, <code>SPN</code>, <code>PMH</code>, <code>KET</code>).</small></p>
 <label for="kode">Kode (kode yang sama akan menimpa template lama)</label><input id="kode" name="kode" maxlength="5" required>
 <label for="nama">Nama template</label><input id="nama" name="nama" required>
 <label for="isi">Isi template</label><textarea id="isi" name="isi" rows="6"></textarea><p><button class="btn p">Simpan template</button></p></form></div>{{end}}{{end}}

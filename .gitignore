@@ -1,0 +1,18 @@
+# Local database and backups
+persuratan.db
+persuratan.db-*
+*.db
+*.db.bak
+backups/
+
+# Uploaded attachments
+uploads/
+
+# Environment and secrets
+.env
+.env.*
+
+# Build artifacts
+*.exe
+himaru
+persuratan-himaru

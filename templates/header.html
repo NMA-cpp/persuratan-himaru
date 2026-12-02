@@ -1,3 +1,10 @@
-{{define "header"}}<header class="top"><span><b>Himpunan Mahasiswa Rembang UNNES</b></span>
-<form action="/peran" method="get" class="inl"><label for="r" style="margin:0">Peran:</label>
-<select id="r" name="r">{{range .Roles}}<option {{if eq . $.Role}}selected{{end}}>{{.}}</option>{{end}}</select><button class="btn">Ganti</button></form></header>{{end}}
+{{define "header"}}<header class="top">
+<span><b>Himpunan Mahasiswa Rembang UNNES</b></span>
+<div class="inl" style="margin:0">
+{{if .User}}<span>{{.User.Nama}} <span class="st">{{.User.Peran}}</span></span>
+<form action="/logout" method="post" class="inl" style="margin:0">
+<input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+<button class="btn" type="submit">Keluar</button>
+</form>{{end}}
+</div>
+</header>{{end}}
