@@ -250,16 +250,12 @@ func generateDocxForSurat(s *Surat, kode string) (string, string, error) {
 		return "", "", err
 	}
 
-	dir := uploadDir()
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return "", "", err
-	}
 	rnd, err := randomToken(4)
 	if err != nil {
 		return "", "", err
 	}
 	fname := fmt.Sprintf("%d_%d_%s.docx", s.ID, time.Now().Unix(), rnd)
-	if err := os.WriteFile(filepath.Join(dir, fname), outBuf.Bytes(), 0o644); err != nil {
+	if err := activeStorage().Save(fname, outBuf.Bytes(), contentTypeForExt(".docx", outBuf.Bytes())); err != nil {
 		return "", "", err
 	}
 	return fname, kode + "@" + dummyTemplateVersion, nil
@@ -285,9 +281,8 @@ func convertDocxToPDF(docxFilename string) (string, error) {
 		return "", fmt.Errorf("LibreOffice (soffice) tidak tersedia")
 	}
 
-	srcPath := filepath.Join(uploadDir(), filepath.Base(docxFilename))
-	info, err := os.Stat(srcPath)
-	if err != nil || info.Size() > maxUploadSize {
+	raw, _, err := activeStorage().Read(filepath.Base(docxFilename))
+	if err != nil || len(raw) == 0 || len(raw) > maxUploadSize {
 		return "", fmt.Errorf("dokumen sumber tidak valid untuk konversi")
 	}
 
@@ -298,10 +293,6 @@ func convertDocxToPDF(docxFilename string) (string, error) {
 	defer os.RemoveAll(tmpDir)
 
 	baseSrc := filepath.Join(tmpDir, "input.docx")
-	raw, err := os.ReadFile(srcPath)
-	if err != nil {
-		return "", err
-	}
 	if err := os.WriteFile(baseSrc, raw, 0o600); err != nil {
 		return "", err
 	}
@@ -328,7 +319,7 @@ func convertDocxToPDF(docxFilename string) (string, error) {
 		return "", err
 	}
 	pdfName := fmt.Sprintf("prev_%d_%s.pdf", time.Now().Unix(), rnd)
-	if err := os.WriteFile(filepath.Join(uploadDir(), pdfName), pdfData, 0o644); err != nil {
+	if err := activeStorage().Save(pdfName, pdfData, "application/pdf"); err != nil {
 		return "", err
 	}
 	return pdfName, nil

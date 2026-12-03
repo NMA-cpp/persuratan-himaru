@@ -1,0 +1,18 @@
+services:
+  - type: web
+    name: surat-himaru
+    runtime: go
+    plan: free
+    buildCommand: go build -o himaru .
+    startCommand: ./himaru
+    envVars:
+      - key: DATABASE_URL
+        sync: false
+      - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_SERVICE_ROLE_KEY
+        sync: false
+      - key: SUPABASE_BUCKET
+        value: surat-himaru
+      - key: HIMARU_SECURE_COOKIE
+        value: "true"

@@ -50,12 +50,18 @@ func newMux() *http.ServeMux {
 	return mux
 }
 
-func main() {
-	dbPath := os.Getenv("HIMARU_DB")
-	if dbPath == "" {
-		dbPath = "persuratan.db"
+func serverPort() string {
+	if port := os.Getenv("PORT"); port != "" {
+		return port
 	}
-	db, err := openAndMigrate(dbPath)
+	if port := os.Getenv("HIMARU_PORT"); port != "" {
+		return port
+	}
+	return "8080"
+}
+
+func main() {
+	db, err := openConfiguredDB()
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -69,11 +75,7 @@ func main() {
 		log.Println("PERHATIAN: Akun awal belum memiliki password. Selesaikan setup pertama kali melalui /setup atau setel HIMARU_INIT_PASSWORD.")
 	}
 
-	port := os.Getenv("HIMARU_PORT")
-	if port == "" {
-		port = "8080"
-	}
-	addr := ":" + port
-	log.Println("Berjalan di http://localhost" + addr)
+	addr := ":" + serverPort()
+	log.Println("Berjalan di http://0.0.0.0" + addr)
 	log.Fatal(http.ListenAndServe(addr, newMux()))
 }

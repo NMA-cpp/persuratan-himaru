@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/csv"
 	"fmt"
 	"html/template"
@@ -87,6 +88,7 @@ func render(w http.ResponseWriter, r *http.Request, page string, p Page) {
 		p.Role = u.Peran
 	}
 	p.CSRFToken = currentCSRF(r)
+	p.IsPostgres = isPostgres()
 	p.Roles, p.Kegs, p.Tahuns = roles, kegs, daftarTahun()
 	p.St = stat(p.Bulan, p.Tahun)
 	p.Tpls, p.Logs = daftarTpl(), daftarLog()
@@ -139,8 +141,25 @@ func daftar(page, title, active, arah string) http.HandlerFunc {
 		keg := r.URL.Query().Get("kegiatan")
 		bulan := r.URL.Query().Get("bulan")
 		tahun := r.URL.Query().Get("tahun")
-		all := ambil("deleted=0 AND (?='' OR arah=?) AND (?='' OR kegiatan=?) AND (nomor||' '||perihal||' '||pihak) LIKE ?",
-			arah, arah, keg, keg, "%"+q+"%")
+		conds := []string{"deleted=0"}
+		var args []any
+		if arah != "" {
+			conds = append(conds, "arah=?")
+			args = append(args, arah)
+		}
+		if keg != "" {
+			conds = append(conds, "kegiatan=?")
+			args = append(args, keg)
+		}
+		if q != "" {
+			if isPostgres() {
+				conds = append(conds, "(nomor||' '||perihal||' '||pihak) ILIKE ?")
+			} else {
+				conds = append(conds, "(nomor||' '||perihal||' '||pihak) LIKE ?")
+			}
+			args = append(args, "%"+q+"%")
+		}
+		all := ambil(strings.Join(conds, " AND "), args...)
 		var l []*Surat
 		for _, s := range all {
 			if bolehAksesSurat(u, s) && cocokPeriode(s.Dibuat, bulan, tahun) {
@@ -269,17 +288,13 @@ func prepareUpload(r *http.Request) (*preparedUpload, error) {
 }
 
 func writePreparedUpload(id int, up *preparedUpload) (string, error) {
-	dir := uploadDir()
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return "", fmt.Errorf("gagal menyiapkan folder penyimpanan")
-	}
 	rnd, err := randomToken(4)
 	if err != nil {
 		return "", fmt.Errorf("gagal membuat nama berkas")
 	}
 	nama := fmt.Sprintf("%d_%d_%s%s", id, time.Now().Unix(), rnd, up.ext)
-	if err := os.WriteFile(filepath.Join(dir, nama), up.data, 0o644); err != nil {
-		return "", fmt.Errorf("gagal menyimpan berkas")
+	if err := activeStorage().Save(nama, up.data, contentTypeForExt(up.ext, up.data)); err != nil {
+		return "", fmt.Errorf("gagal menyimpan berkas: %w", err)
 	}
 	return nama, nil
 }
@@ -386,7 +401,7 @@ func simpanH(w http.ResponseWriter, r *http.Request) {
 	} else {
 		f.Nomor = old.Nomor
 		f.Dibuat = old.Dibuat
-		if _, err := DB.Exec(
+		if _, err := dbExec(
 			`UPDATE surat SET perihal=?,pihak=?,jenis=?,kegiatan=?,isi=?,birokrasi=?,
 			 alamat_tujuan=?,tanggal_kegiatan=?,tempat_kegiatan=?,nama_penandatangan=?,jabatan_penandatangan=?,diubah=? WHERE id=?`,
 			f.Perihal, f.Pihak, f.Jenis, f.Kegiatan, f.Isi, b2i(f.Birokrasi),
@@ -436,13 +451,13 @@ func simpanH(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if newBerkas != "" {
-		if _, err := DB.Exec(
-			"UPDATE surat SET berkas=?, berkas_preview=?, template_kode=CASE WHEN ?<>'' THEN ? ELSE template_kode END, template_versi=CASE WHEN ?<>'' THEN ? ELSE template_versi END WHERE id=?",
-			newBerkas, newPreview, tplKode, tplKode, tplVersi, tplVersi, id,
+		if _, err := dbExec(
+			"UPDATE surat SET berkas=?, berkas_preview=?, template_kode=COALESCE(NULLIF(?, ''), template_kode), template_versi=COALESCE(NULLIF(?, ''), template_versi) WHERE id=?",
+			newBerkas, newPreview, tplKode, tplVersi, id,
 		); err != nil {
-			os.Remove(filepath.Join(uploadDir(), newBerkas))
+			_ = activeStorage().Delete(newBerkas)
 			if newPreview != "" {
-				os.Remove(filepath.Join(uploadDir(), newPreview))
+				_ = activeStorage().Delete(newPreview)
 			}
 			log.Println("update berkas:", err)
 			http.Error(w, "Gagal menyimpan referensi berkas.", http.StatusInternalServerError)
@@ -451,10 +466,10 @@ func simpanH(w http.ResponseWriter, r *http.Request) {
 		// Safe replacement: remove old files only after DB update succeeds
 		if old != nil {
 			if old.Berkas != "" && old.Berkas != newBerkas {
-				os.Remove(filepath.Join(uploadDir(), filepath.Base(old.Berkas)))
+				_ = activeStorage().Delete(filepath.Base(old.Berkas))
 			}
 			if old.BerkasPreview != "" && old.BerkasPreview != newPreview {
-				os.Remove(filepath.Join(uploadDir(), filepath.Base(old.BerkasPreview)))
+				_ = activeStorage().Delete(filepath.Base(old.BerkasPreview))
 			}
 		}
 		catat(actorLabel(u), "Menyimpan berkas: "+newBerkas)
@@ -507,7 +522,7 @@ func aksiH(w http.ResponseWriter, r *http.Request) {
 	switch k {
 	case "ajukan":
 		statusBaru = "Diajukan"
-		_, err = DB.Exec("UPDATE surat SET status='Diajukan',diubah=? WHERE id=?", n, id)
+		_, err = dbExec("UPDATE surat SET status='Diajukan',diubah=? WHERE id=?", n, id)
 	case "revisi":
 		catatan := strings.TrimSpace(r.FormValue("catatan"))
 		if catatan == "" {
@@ -516,7 +531,7 @@ func aksiH(w http.ResponseWriter, r *http.Request) {
 		}
 		statusBaru = "Revisi"
 		catatanRiwayat = catatan
-		_, err = DB.Exec("UPDATE surat SET status='Revisi',catatan=?,diubah=? WHERE id=?", catatan, n, id)
+		_, err = dbExec("UPDATE surat SET status='Revisi',catatan=?,diubah=? WHERE id=?", catatan, n, id)
 	case "setujui":
 		statusBaru = "Disetujui"
 		err = setujui(id, s.Jenis)
@@ -531,14 +546,14 @@ func aksiH(w http.ResponseWriter, r *http.Request) {
 						} else {
 							log.Printf("PERINGATAN: konversi PDF preview gagal saat persetujuan %s: %v", newDocx, perr)
 						}
-						if _, uerr := DB.Exec(
+						if _, uerr := dbExec(
 							"UPDATE surat SET berkas_sebelumnya=?, berkas=?, berkas_preview=?, template_versi=? WHERE id=?",
 							updated.Berkas, newDocx, newPrev, versi, id,
 						); uerr != nil {
 							log.Println("gagal update berkas pasca-persetujuan:", uerr)
-							os.Remove(filepath.Join(uploadDir(), newDocx))
+							_ = activeStorage().Delete(newDocx)
 							if newPrev != "" {
-								os.Remove(filepath.Join(uploadDir(), newPrev))
+								_ = activeStorage().Delete(newPrev)
 							}
 						} else {
 							catatanRiwayat += " (DOCX diperbarui dengan nomor resmi; versi sebelumnya dipertahankan)"
@@ -552,11 +567,11 @@ func aksiH(w http.ResponseWriter, r *http.Request) {
 	case "ttd":
 		statusBaru = "Ditandatangani"
 		s.TTDOleh, s.TTDWaktu = u.Nama, now
-		_, err = DB.Exec("UPDATE surat SET status='Ditandatangani',ttd_oleh=?,ttd_waktu=?,ttd=?,diubah=? WHERE id=? AND status='Disetujui'",
+		_, err = dbExec("UPDATE surat SET status='Ditandatangani',ttd_oleh=?,ttd_waktu=?,ttd=?,diubah=? WHERE id=? AND status='Disetujui'",
 			s.TTDOleh, n, s.hitung(), n, id)
 	case "kirim":
 		statusBaru = "Terkirim"
-		_, err = DB.Exec("UPDATE surat SET status='Terkirim',diubah=? WHERE id=?", n, id)
+		_, err = dbExec("UPDATE surat SET status='Terkirim',diubah=? WHERE id=?", n, id)
 	case "balasan":
 		bs := strings.TrimSpace(r.FormValue("balasan_status"))
 		if bs == "" {
@@ -566,7 +581,7 @@ func aksiH(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		catatanRiwayat = "Status balasan: " + bs
-		_, err = DB.Exec("UPDATE surat SET balasan=?,balasan_status=?,diubah=? WHERE id=?", b2i(bs == "sudah"), bs, n, id)
+		_, err = dbExec("UPDATE surat SET balasan=?,balasan_status=?,diubah=? WHERE id=?", b2i(bs == "sudah"), bs, n, id)
 	case "disposisi":
 		div := r.FormValue("divisi")
 		if !validDivisi(div) {
@@ -575,16 +590,16 @@ func aksiH(w http.ResponseWriter, r *http.Request) {
 		}
 		statusBaru = "Didisposisi"
 		catatanRiwayat = "Disposisi ke " + div
-		_, err = DB.Exec("UPDATE surat SET status='Didisposisi',disposisi=?,diubah=? WHERE id=?", div, n, id)
+		_, err = dbExec("UPDATE surat SET status='Didisposisi',disposisi=?,diubah=? WHERE id=?", div, n, id)
 	case "selesai":
 		statusBaru = "Selesai"
-		_, err = DB.Exec("UPDATE surat SET status='Selesai',diubah=? WHERE id=?", n, id)
+		_, err = dbExec("UPDATE surat SET status='Selesai',diubah=? WHERE id=?", n, id)
 	case "hapus":
 		catatanRiwayat = "Dipindahkan ke sampah"
-		_, err = DB.Exec("UPDATE surat SET deleted=1 WHERE id=?", id)
+		_, err = dbExec("UPDATE surat SET deleted=1 WHERE id=?", id)
 	case "pulihkan":
 		catatanRiwayat = "Dipulihkan dari sampah"
-		_, err = DB.Exec("UPDATE surat SET deleted=0 WHERE id=?", id)
+		_, err = dbExec("UPDATE surat SET deleted=0 WHERE id=?", id)
 	}
 	if err != nil {
 		log.Println("aksi error:", err)
@@ -609,7 +624,7 @@ func tplH(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Kode (maks 5 karakter) dan nama template wajib diisi.", http.StatusBadRequest)
 		return
 	}
-	if _, err := DB.Exec(
+	if _, err := dbExec(
 		"INSERT INTO template(kode,nama,isi) VALUES(?,?,?) ON CONFLICT(kode) DO UPDATE SET nama=excluded.nama,isi=excluded.isi",
 		k, nama, isi,
 	); err != nil {
@@ -671,7 +686,7 @@ func berkasH(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var id int
-	err := DB.QueryRow(
+	err := dbQueryRow(
 		"SELECT id FROM surat WHERE berkas=? OR berkas_preview=? OR berkas_sebelumnya=? LIMIT 1",
 		name, name, name,
 	).Scan(&id)
@@ -684,13 +699,22 @@ func berkasH(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Akses berkas ditolak.", http.StatusForbidden)
 		return
 	}
-	fullPath := filepath.Join(uploadDir(), name)
-	if _, err := os.Stat(fullPath); err != nil {
-		http.NotFound(w, r)
+	data, ct, err := activeStorage().Read(name)
+	if err != nil {
+		if os.IsNotExist(err) {
+			http.NotFound(w, r)
+			return
+		}
+		log.Println("baca berkas:", err)
+		http.Error(w, "Gagal membaca berkas.", http.StatusInternalServerError)
 		return
 	}
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Content-Security-Policy", "default-src 'none'")
+	w.Header().Set("Cache-Control", "private, no-store")
+	if ct != "" {
+		w.Header().Set("Content-Type", ct)
+	}
 	ext := strings.ToLower(filepath.Ext(name))
 	mode := r.URL.Query().Get("mode")
 	if mode != "download" && (ext == ".pdf" || ext == ".jpg" || ext == ".jpeg" || ext == ".png") {
@@ -698,12 +722,16 @@ func berkasH(w http.ResponseWriter, r *http.Request) {
 	} else {
 		w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"`, name))
 	}
-	http.ServeFile(w, r, fullPath)
+	http.ServeContent(w, r, name, time.Time{}, bytes.NewReader(data))
 }
 
 func backupH(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		http.Error(w, "Metode tidak diizinkan.", http.StatusMethodNotAllowed)
+		return
+	}
+	if isPostgres() {
+		http.Error(w, "Backup file database (.db) tidak tersedia pada mode PostgreSQL. Gunakan ekspor rekap CSV atau fitur backup pada dashboard Supabase.", http.StatusNotImplemented)
 		return
 	}
 	u := currentUser(r)

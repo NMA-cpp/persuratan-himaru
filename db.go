@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
@@ -8,9 +9,11 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
+	_ "github.com/jackc/pgx/v5/stdlib"
 	"golang.org/x/crypto/bcrypt"
 	_ "modernc.org/sqlite"
 )
@@ -83,6 +86,7 @@ type Page struct {
 	Title, Active, Role, Q, Kegiatan, Err, Kode string
 	Bulan, Tahun                                string
 	CSRFToken                                   string
+	IsPostgres                                  bool
 	User                                        *User
 	Roles, Kegs, Tahuns                         []string
 	Rows                                        []Row
@@ -95,13 +99,134 @@ type Page struct {
 	Hasil                                       *Hasil
 }
 
-var (
-	DB     *sql.DB
-	roles  = []string{"Sekretaris", "Ketua", "Panitia"}
-	kegs   = []string{"HIMFEST", "Sosialisasi Kampus di Rembang", "Kegiatan rutin"}
-	romawi = []string{"I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X", "XI", "XII"}
-	divisi = []string{"PSDM", "KESMA", "Medinfo"}
+type dbDialect string
+
+const (
+	dialectSQLite   dbDialect = "sqlite"
+	dialectPostgres dbDialect = "postgres"
 )
+
+var (
+	DB             *sql.DB
+	currentDialect = dialectSQLite
+	roles          = []string{"Sekretaris", "Ketua", "Panitia"}
+	kegs           = []string{"HIMFEST", "Sosialisasi Kampus di Rembang", "Kegiatan rutin"}
+	romawi         = []string{"I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X", "XI", "XII"}
+	divisi         = []string{"PSDM", "KESMA", "Medinfo"}
+)
+
+func isPostgres() bool {
+	return currentDialect == dialectPostgres
+}
+
+// rebindQuery mengubah placeholder '?' menjadi '$1, $2, ...' untuk PostgreSQL
+// sambil mengabaikan '?' di dalam literal string, identifier bertanda kutip, atau komentar SQL.
+func rebindQuery(query string) string {
+	if !isPostgres() || !strings.ContainsRune(query, '?') {
+		return query
+	}
+	var b strings.Builder
+	b.Grow(len(query) + 16)
+	argIdx := 1
+	inSingle := false
+	inDouble := false
+	inLineComment := false
+	inBlockComment := false
+
+	for i := 0; i < len(query); i++ {
+		c := query[i]
+		if inLineComment {
+			b.WriteByte(c)
+			if c == '\n' {
+				inLineComment = false
+			}
+			continue
+		}
+		if inBlockComment {
+			b.WriteByte(c)
+			if c == '*' && i+1 < len(query) && query[i+1] == '/' {
+				b.WriteByte('/')
+				i++
+				inBlockComment = false
+			}
+			continue
+		}
+		if inSingle {
+			b.WriteByte(c)
+			if c == '\'' {
+				if i+1 < len(query) && query[i+1] == '\'' {
+					b.WriteByte('\'')
+					i++
+				} else {
+					inSingle = false
+				}
+			}
+			continue
+		}
+		if inDouble {
+			b.WriteByte(c)
+			if c == '"' {
+				if i+1 < len(query) && query[i+1] == '"' {
+					b.WriteByte('"')
+					i++
+				} else {
+					inDouble = false
+				}
+			}
+			continue
+		}
+		if c == '-' && i+1 < len(query) && query[i+1] == '-' {
+			b.WriteString("--")
+			i++
+			inLineComment = true
+			continue
+		}
+		if c == '/' && i+1 < len(query) && query[i+1] == '*' {
+			b.WriteString("/*")
+			i++
+			inBlockComment = true
+			continue
+		}
+		if c == '\'' {
+			inSingle = true
+			b.WriteByte(c)
+			continue
+		}
+		if c == '"' {
+			inDouble = true
+			b.WriteByte(c)
+			continue
+		}
+		if c == '?' {
+			b.WriteByte('$')
+			b.WriteString(strconv.Itoa(argIdx))
+			argIdx++
+			continue
+		}
+		b.WriteByte(c)
+	}
+	return b.String()
+}
+
+func dbExec(query string, args ...any) (sql.Result, error) {
+	return DB.Exec(rebindQuery(query), args...)
+}
+
+func dbQuery(query string, args ...any) (*sql.Rows, error) {
+	return DB.Query(rebindQuery(query), args...)
+}
+
+func dbQueryRow(query string, args ...any) *sql.Row {
+	return DB.QueryRow(rebindQuery(query), args...)
+}
+
+func txExec(tx *sql.Tx, query string, args ...any) (sql.Result, error) {
+	return tx.Exec(rebindQuery(query), args...)
+}
+
+func txQueryRow(tx *sql.Tx, query string, args ...any) *sql.Row {
+	return tx.QueryRow(rebindQuery(query), args...)
+}
 
 var skema = []string{
 	`CREATE TABLE IF NOT EXISTS surat(id INTEGER PRIMARY KEY AUTOINCREMENT, arah TEXT NOT NULL DEFAULT '', nomor TEXT NOT NULL DEFAULT '', perihal TEXT NOT NULL DEFAULT '', pihak TEXT NOT NULL DEFAULT '', jenis TEXT NOT NULL DEFAULT '', kegiatan TEXT NOT NULL DEFAULT '', status TEXT NOT NULL DEFAULT '', isi TEXT NOT NULL DEFAULT '', berkas TEXT NOT NULL DEFAULT '', catatan TEXT NOT NULL DEFAULT '', disposisi TEXT NOT NULL DEFAULT '', ttd TEXT NOT NULL DEFAULT '', ttd_oleh TEXT NOT NULL DEFAULT '', ttd_waktu TEXT NOT NULL DEFAULT '', dibuat TEXT NOT NULL DEFAULT '', diubah TEXT NOT NULL DEFAULT '', balasan INTEGER NOT NULL DEFAULT 0, birokrasi INTEGER NOT NULL DEFAULT 0, deleted INTEGER NOT NULL DEFAULT 0)`,
@@ -118,22 +243,51 @@ var skema = []string{
 const kol = "id,arah,nomor,perihal,pihak,jenis,kegiatan,status,isi,berkas,catatan,disposisi,ttd,ttd_oleh,ttd_waktu,dibuat,diubah,balasan,birokrasi,deleted,dibuat_oleh_id,dibuat_oleh_nama,balasan_status,berkas_preview,berkas_sebelumnya,template_kode,template_versi,alamat_tujuan,tanggal_kegiatan,tempat_kegiatan,nama_penandatangan,jabatan_penandatangan"
 const kolBaru = "arah,nomor,perihal,pihak,jenis,kegiatan,status,isi,berkas,catatan,disposisi,ttd,ttd_oleh,ttd_waktu,dibuat,diubah,balasan,birokrasi,deleted,dibuat_oleh_id,dibuat_oleh_nama,balasan_status,berkas_preview,berkas_sebelumnya,template_kode,template_versi,alamat_tujuan,tanggal_kegiatan,tempat_kegiatan,nama_penandatangan,jabatan_penandatangan"
 
-func openAndMigrate(dbPath string) (*sql.DB, error) {
-	db, err := sql.Open("sqlite", "file:"+dbPath+"?_pragma=busy_timeout(5000)&_pragma=foreign_keys(ON)")
-	if err != nil {
-		return nil, err
+func openConfiguredDB() (*sql.DB, error) {
+	if dsn := strings.TrimSpace(os.Getenv("DATABASE_URL")); dsn != "" {
+		return openPostgresAndMigrate(dsn)
 	}
-	db.SetMaxOpenConns(1)
+	dbPath := os.Getenv("HIMARU_DB")
+	if dbPath == "" {
+		dbPath = "persuratan.db"
+	}
+	return openAndMigrate(dbPath)
+}
+
+func openPostgresAndMigrate(databaseURL string) (*sql.DB, error) {
+	db, err := sql.Open("pgx", databaseURL)
+	if err != nil {
+		return nil, fmt.Errorf("gagal membuka koneksi database PostgreSQL")
+	}
+	// Batasi pool koneksi agar sesuai dengan Supabase Free / Session Pooler.
+	db.SetMaxOpenConns(5)
+	db.SetMaxIdleConns(2)
+	db.SetConnMaxLifetime(30 * time.Minute)
+	db.SetConnMaxIdleTime(5 * time.Minute)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if err := db.PingContext(ctx); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("gagal terhubung ke database PostgreSQL")
+	}
+
+	currentDialect = dialectPostgres
 	DB = db
-	if err := migrate(db); err != nil {
+	if err := migrateDB(db); err != nil {
 		db.Close()
 		return nil, err
 	}
-	if err := seed(); err != nil {
+	if err := seedUsers(); err != nil {
 		db.Close()
 		return nil, err
 	}
 	cleanupExpiredSessions()
+	loadRoles(db)
+	return db, nil
+}
+
+func loadRoles(db *sql.DB) {
 	if rs, err := db.Query("SELECT DISTINCT peran FROM pengguna ORDER BY id"); err == nil {
 		var l []string
 		for rs.Next() {
@@ -147,7 +301,192 @@ func openAndMigrate(dbPath string) (*sql.DB, error) {
 			roles = l
 		}
 	}
+}
+
+func openAndMigrate(dbPath string) (*sql.DB, error) {
+	db, err := sql.Open("sqlite", "file:"+dbPath+"?_pragma=busy_timeout(5000)&_pragma=foreign_keys(ON)")
+	if err != nil {
+		return nil, err
+	}
+	db.SetMaxOpenConns(1)
+	currentDialect = dialectSQLite
+	DB = db
+	if err := migrateDB(db); err != nil {
+		db.Close()
+		return nil, err
+	}
+	if err := seed(); err != nil {
+		db.Close()
+		return nil, err
+	}
+	cleanupExpiredSessions()
+	loadRoles(db)
 	return db, nil
+}
+
+func migrateDB(db *sql.DB) error {
+	if isPostgres() {
+		return migratePostgres(db)
+	}
+	return migrate(db)
+}
+
+var skemaPostgres = []string{
+	`CREATE TABLE IF NOT EXISTS surat(
+		id INTEGER GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
+		arah TEXT NOT NULL DEFAULT '',
+		nomor TEXT NOT NULL DEFAULT '',
+		perihal TEXT NOT NULL DEFAULT '',
+		pihak TEXT NOT NULL DEFAULT '',
+		jenis TEXT NOT NULL DEFAULT '',
+		kegiatan TEXT NOT NULL DEFAULT '',
+		status TEXT NOT NULL DEFAULT '',
+		isi TEXT NOT NULL DEFAULT '',
+		berkas TEXT NOT NULL DEFAULT '',
+		catatan TEXT NOT NULL DEFAULT '',
+		disposisi TEXT NOT NULL DEFAULT '',
+		ttd TEXT NOT NULL DEFAULT '',
+		ttd_oleh TEXT NOT NULL DEFAULT '',
+		ttd_waktu TEXT NOT NULL DEFAULT '',
+		dibuat TEXT NOT NULL DEFAULT '',
+		diubah TEXT NOT NULL DEFAULT '',
+		balasan INTEGER NOT NULL DEFAULT 0,
+		birokrasi INTEGER NOT NULL DEFAULT 0,
+		deleted INTEGER NOT NULL DEFAULT 0,
+		dibuat_oleh_id INTEGER NOT NULL DEFAULT 0,
+		dibuat_oleh_nama TEXT NOT NULL DEFAULT '',
+		balasan_status TEXT NOT NULL DEFAULT 'tidak_perlu',
+		berkas_preview TEXT NOT NULL DEFAULT '',
+		berkas_sebelumnya TEXT NOT NULL DEFAULT '',
+		template_kode TEXT NOT NULL DEFAULT '',
+		template_versi TEXT NOT NULL DEFAULT '',
+		alamat_tujuan TEXT NOT NULL DEFAULT '',
+		tanggal_kegiatan TEXT NOT NULL DEFAULT '',
+		tempat_kegiatan TEXT NOT NULL DEFAULT '',
+		nama_penandatangan TEXT NOT NULL DEFAULT '',
+		jabatan_penandatangan TEXT NOT NULL DEFAULT ''
+	)`,
+	`CREATE UNIQUE INDEX IF NOT EXISTS ux_nomor ON surat(nomor) WHERE nomor <> ''`,
+	`CREATE TABLE IF NOT EXISTS template(
+		kode TEXT PRIMARY KEY,
+		nama TEXT NOT NULL,
+		isi TEXT NOT NULL DEFAULT ''
+	)`,
+	`CREATE TABLE IF NOT EXISTS log(
+		id INTEGER GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
+		waktu TEXT NOT NULL,
+		peran TEXT NOT NULL,
+		aksi TEXT NOT NULL
+	)`,
+	`CREATE TABLE IF NOT EXISTS pengguna(
+		id INTEGER GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
+		nama TEXT NOT NULL,
+		peran TEXT NOT NULL,
+		username TEXT NOT NULL DEFAULT '',
+		password_hash TEXT NOT NULL DEFAULT '',
+		aktif INTEGER NOT NULL DEFAULT 1,
+		dibuat TEXT NOT NULL DEFAULT ''
+	)`,
+	`CREATE UNIQUE INDEX IF NOT EXISTS ux_pengguna_username ON pengguna(username) WHERE username <> ''`,
+	`CREATE TABLE IF NOT EXISTS sesi(
+		id INTEGER GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
+		token_hash TEXT NOT NULL UNIQUE,
+		pengguna_id INTEGER NOT NULL REFERENCES pengguna(id),
+		csrf_token TEXT NOT NULL,
+		dibuat TEXT NOT NULL,
+		kedaluwarsa TEXT NOT NULL,
+		dicabut INTEGER NOT NULL DEFAULT 0
+	)`,
+	`CREATE TABLE IF NOT EXISTS riwayat_surat(
+		id INTEGER GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
+		surat_id INTEGER NOT NULL,
+		status_lama TEXT NOT NULL DEFAULT '',
+		status_baru TEXT NOT NULL DEFAULT '',
+		pengguna_id INTEGER NOT NULL DEFAULT 0,
+		pengguna_nama TEXT NOT NULL DEFAULT '',
+		pengguna_peran TEXT NOT NULL DEFAULT '',
+		waktu TEXT NOT NULL,
+		catatan TEXT NOT NULL DEFAULT ''
+	)`,
+	`CREATE TABLE IF NOT EXISTS nomor(
+		id INTEGER PRIMARY KEY,
+		terakhir INTEGER NOT NULL
+	)`,
+	`INSERT INTO nomor(id, terakhir) VALUES(1, 0) ON CONFLICT (id) DO NOTHING`,
+}
+
+var pgColumnPatches = []string{
+	`ALTER TABLE pengguna ADD COLUMN IF NOT EXISTS username TEXT NOT NULL DEFAULT ''`,
+	`ALTER TABLE pengguna ADD COLUMN IF NOT EXISTS password_hash TEXT NOT NULL DEFAULT ''`,
+	`ALTER TABLE pengguna ADD COLUMN IF NOT EXISTS aktif INTEGER NOT NULL DEFAULT 1`,
+	`ALTER TABLE pengguna ADD COLUMN IF NOT EXISTS dibuat TEXT NOT NULL DEFAULT ''`,
+	`ALTER TABLE surat ADD COLUMN IF NOT EXISTS dibuat_oleh_id INTEGER NOT NULL DEFAULT 0`,
+	`ALTER TABLE surat ADD COLUMN IF NOT EXISTS dibuat_oleh_nama TEXT NOT NULL DEFAULT ''`,
+	`ALTER TABLE surat ADD COLUMN IF NOT EXISTS balasan_status TEXT NOT NULL DEFAULT 'tidak_perlu'`,
+	`ALTER TABLE surat ADD COLUMN IF NOT EXISTS berkas_preview TEXT NOT NULL DEFAULT ''`,
+	`ALTER TABLE surat ADD COLUMN IF NOT EXISTS berkas_sebelumnya TEXT NOT NULL DEFAULT ''`,
+	`ALTER TABLE surat ADD COLUMN IF NOT EXISTS template_kode TEXT NOT NULL DEFAULT ''`,
+	`ALTER TABLE surat ADD COLUMN IF NOT EXISTS template_versi TEXT NOT NULL DEFAULT ''`,
+	`ALTER TABLE surat ADD COLUMN IF NOT EXISTS alamat_tujuan TEXT NOT NULL DEFAULT ''`,
+	`ALTER TABLE surat ADD COLUMN IF NOT EXISTS tanggal_kegiatan TEXT NOT NULL DEFAULT ''`,
+	`ALTER TABLE surat ADD COLUMN IF NOT EXISTS tempat_kegiatan TEXT NOT NULL DEFAULT ''`,
+	`ALTER TABLE surat ADD COLUMN IF NOT EXISTS nama_penandatangan TEXT NOT NULL DEFAULT ''`,
+	`ALTER TABLE surat ADD COLUMN IF NOT EXISTS jabatan_penandatangan TEXT NOT NULL DEFAULT ''`,
+}
+
+var defaultTemplates = []Tpl{
+	{"UMM", "Surat umum/resmi", "Yth. (tujuan)\n\nDengan hormat,\n(isi)\n\nDemikian surat ini kami sampaikan. Terima kasih."},
+	{"UND", "Undangan", "Yth. (tujuan)\n\nDengan hormat,\nKami mengundang Bapak/Ibu pada (kegiatan) yang diselenggarakan HIMARU. Waktu dan tempat: (isi).\n\nDemikian undangan ini kami sampaikan. Terima kasih."},
+	{"SPN", "Permohonan sponsor", "Yth. (tujuan)\n\nDengan hormat,\nHIMARU akan menyelenggarakan (kegiatan). Sehubungan dengan itu kami memohon kesediaan Bapak/Ibu menjadi sponsor. Proposal terlampir.\n\nDemikian surat ini kami sampaikan. Terima kasih."},
+	{"PMH", "Permohonan izin/kegiatan", "Yth. (tujuan)\n\nDengan hormat,\nKami memohon izin dan dukungan untuk pelaksanaan (kegiatan). Rincian terlampir.\n\nDemikian permohonan ini kami sampaikan. Terima kasih."},
+	{"KET", "Surat keterangan", "Yang bertanda tangan di bawah ini menerangkan bahwa (nama) adalah anggota aktif HIMARU dan terlibat dalam (kegiatan).\n\nDemikian surat keterangan ini dibuat untuk dipergunakan sebagaimana mestinya."},
+}
+
+// auditPostgresSchema membaca daftar tabel dan kolom aktual pada schema public
+// melalui information_schema tanpa mengubah struktur atau data.
+func auditPostgresSchema(db *sql.DB) (map[string][]string, error) {
+	rs, err := db.Query(`
+		SELECT table_name, column_name
+		FROM information_schema.columns
+		WHERE table_schema = 'public'
+		ORDER BY table_name, ordinal_position
+	`)
+	if err != nil {
+		return nil, fmt.Errorf("gagal membaca information_schema: %w", err)
+	}
+	defer rs.Close()
+
+	out := map[string][]string{}
+	for rs.Next() {
+		var tbl, col string
+		if err := rs.Scan(&tbl, &col); err != nil {
+			return nil, err
+		}
+		out[tbl] = append(out[tbl], col)
+	}
+	return out, rs.Err()
+}
+
+func migratePostgres(db *sql.DB) error {
+	for _, q := range skemaPostgres {
+		if _, err := db.Exec(q); err != nil {
+			return fmt.Errorf("gagal migrasi skema PostgreSQL: %w", err)
+		}
+	}
+	for _, q := range pgColumnPatches {
+		if _, err := db.Exec(q); err != nil {
+			return fmt.Errorf("gagal menambahkan kolom PostgreSQL: %w", err)
+		}
+	}
+	for _, t := range defaultTemplates {
+		if _, err := db.Exec(
+			"INSERT INTO template(kode, nama, isi) VALUES($1, $2, $3) ON CONFLICT (kode) DO NOTHING",
+			t.Kode, t.Nama, t.Isi,
+		); err != nil {
+			return fmt.Errorf("gagal seed template PostgreSQL (%s): %w", t.Kode, err)
+		}
+	}
+	return nil
 }
 
 func hasUniquePeranConstraint(db *sql.DB) (bool, error) {
@@ -346,7 +685,7 @@ func pindai(sc interface{ Scan(...any) error }) (*Surat, error) {
 }
 
 func ambil(where string, args ...any) []*Surat {
-	rs, err := DB.Query("SELECT "+kol+" FROM surat WHERE "+where+" ORDER BY id DESC", args...)
+	rs, err := dbQuery("SELECT "+kol+" FROM surat WHERE "+where+" ORDER BY id DESC", args...)
 	if err != nil {
 		log.Println("query surat:", err)
 		return nil
@@ -376,12 +715,20 @@ func masukkan(s *Surat) (int, error) {
 			s.BalasanStatus = "tidak_perlu"
 		}
 	}
-	res, err := DB.Exec("INSERT INTO surat("+kolBaru+") VALUES("+strings.Repeat("?,", 30)+"?)",
+	args := []any{
 		s.Arah, s.Nomor, s.Perihal, s.Pihak, s.Jenis, s.Kegiatan, s.Status, s.Isi, s.Berkas, s.Catatan, s.Disposisi,
 		s.TTD, s.TTDOleh, tf(s.TTDWaktu), tf(s.Dibuat), tf(s.Diubah), b2i(s.Balasan), b2i(s.Birokrasi), b2i(s.Deleted),
 		s.DibuatOlehID, s.DibuatOlehNama, s.BalasanStatus, s.BerkasPreview, s.BerkasSebelumnya,
 		s.TemplateKode, s.TemplateVersi, s.AlamatTujuan, s.TanggalKegiatan, s.TempatKegiatan,
-		s.NamaPenandatangan, s.JabatanPenandatangan)
+		s.NamaPenandatangan, s.JabatanPenandatangan,
+	}
+	baseSQL := "INSERT INTO surat(" + kolBaru + ") VALUES(" + strings.Repeat("?,", 30) + "?)"
+	if isPostgres() {
+		var id int
+		err := dbQueryRow(baseSQL+" RETURNING id", args...).Scan(&id)
+		return id, err
+	}
+	res, err := dbExec(baseSQL, args...)
 	if err != nil {
 		return 0, err
 	}
@@ -397,7 +744,7 @@ func catatRiwayat(suratID int, statusLama, statusBaru string, u *User, catatan s
 	} else {
 		unama, uperan = "Sistem", "Sistem"
 	}
-	if _, err := DB.Exec(
+	if _, err := dbExec(
 		"INSERT INTO riwayat_surat(surat_id,status_lama,status_baru,pengguna_id,pengguna_nama,pengguna_peran,waktu,catatan) VALUES(?,?,?,?,?,?,?,?)",
 		suratID, statusLama, statusBaru, uid, unama, uperan, time.Now().Format(time.RFC3339), catatan,
 	); err != nil {
@@ -407,7 +754,7 @@ func catatRiwayat(suratID int, statusLama, statusBaru string, u *User, catatan s
 
 func daftarRiwayat(suratID int) []Riwayat {
 	var out []Riwayat
-	rs, err := DB.Query(
+	rs, err := dbQuery(
 		"SELECT id,surat_id,status_lama,status_baru,pengguna_id,pengguna_nama,pengguna_peran,waktu,catatan FROM riwayat_surat WHERE surat_id=? ORDER BY id DESC",
 		suratID,
 	)
@@ -427,14 +774,14 @@ func daftarRiwayat(suratID int) []Riwayat {
 }
 
 func catat(u, a string) {
-	if _, err := DB.Exec("INSERT INTO log(waktu,peran,aksi) VALUES(?,?,?)", time.Now().Format(time.RFC3339), u, a); err != nil {
+	if _, err := dbExec("INSERT INTO log(waktu,peran,aksi) VALUES(?,?,?)", time.Now().Format(time.RFC3339), u, a); err != nil {
 		log.Println("catat log:", err)
 	}
 }
 
 func daftarLog() []Log {
 	var out []Log
-	rs, err := DB.Query("SELECT waktu,peran,aksi FROM log ORDER BY id DESC LIMIT 100")
+	rs, err := dbQuery("SELECT waktu,peran,aksi FROM log ORDER BY id DESC LIMIT 100")
 	if err != nil {
 		return nil
 	}
@@ -452,7 +799,7 @@ func daftarLog() []Log {
 
 func daftarTpl() []Tpl {
 	var out []Tpl
-	rs, err := DB.Query("SELECT kode,nama,isi FROM template ORDER BY kode")
+	rs, err := dbQuery("SELECT kode,nama,isi FROM template ORDER BY kode")
 	if err != nil {
 		return nil
 	}
@@ -628,7 +975,7 @@ func izin(role string, userID int, s *Surat, k string) bool {
 
 func needsInitialSetup() bool {
 	var n int
-	if err := DB.QueryRow("SELECT COUNT(*) FROM pengguna WHERE password_hash <> '' AND aktif = 1").Scan(&n); err != nil {
+	if err := dbQueryRow("SELECT COUNT(*) FROM pengguna WHERE password_hash <> '' AND aktif = 1").Scan(&n); err != nil {
 		return true
 	}
 	return n == 0
@@ -643,7 +990,7 @@ func completeInitialSetup(password string) error {
 		return fmt.Errorf("gagal melakukan hash password awal: %w", err)
 	}
 	now := time.Now().Format(time.RFC3339)
-	res, err := DB.Exec(
+	res, err := dbExec(
 		"UPDATE pengguna SET password_hash=?, dibuat=CASE WHEN dibuat='' THEN ? ELSE dibuat END WHERE password_hash=''",
 		string(hash), now,
 	)
@@ -656,9 +1003,9 @@ func completeInitialSetup(password string) error {
 	return nil
 }
 
-func seed() error {
+func seedUsers() error {
 	var n int
-	if err := DB.QueryRow("SELECT COUNT(*) FROM pengguna").Scan(&n); err != nil {
+	if err := dbQueryRow("SELECT COUNT(*) FROM pengguna").Scan(&n); err != nil {
 		return fmt.Errorf("gagal memeriksa tabel pengguna: %w", err)
 	}
 	if n == 0 {
@@ -668,7 +1015,7 @@ func seed() error {
 			{"Ketua Umum HIMARU", "Ketua"},
 			{"Panitia HIMFEST", "Panitia"},
 		} {
-			if _, err := DB.Exec(
+			if _, err := dbExec(
 				"INSERT INTO pengguna(nama,peran,username,aktif,dibuat) VALUES(?,?,?,?,?)",
 				p[0], p[1], strings.ToLower(p[1]), 1, now,
 			); err != nil {
@@ -678,7 +1025,7 @@ func seed() error {
 	}
 
 	// Ensure all existing pengguna rows have a username.
-	rs, err := DB.Query("SELECT id, peran, username, password_hash FROM pengguna")
+	rs, err := dbQuery("SELECT id, peran, username, password_hash FROM pengguna")
 	if err != nil {
 		return fmt.Errorf("gagal membaca data pengguna: %w", err)
 	}
@@ -702,7 +1049,7 @@ func seed() error {
 	for _, u := range list {
 		if u.username == "" {
 			uname := strings.ToLower(u.peran)
-			if _, err := DB.Exec("UPDATE pengguna SET username=? WHERE id=?", uname, u.id); err != nil {
+			if _, err := dbExec("UPDATE pengguna SET username=? WHERE id=?", uname, u.id); err != nil {
 				return fmt.Errorf("gagal mengisi username pengguna %d: %w", u.id, err)
 			}
 		}
@@ -726,7 +1073,7 @@ func seed() error {
 			now := time.Now().Format(time.RFC3339)
 			for _, u := range list {
 				if u.hash == "" {
-					if _, err := DB.Exec(
+					if _, err := dbExec(
 						"UPDATE pengguna SET password_hash=?, dibuat=CASE WHEN dibuat='' THEN ? ELSE dibuat END WHERE id=?",
 						string(h), now, u.id,
 					); err != nil {
@@ -736,18 +1083,20 @@ func seed() error {
 			}
 		}
 	}
+	return nil
+}
 
-	for _, t := range []Tpl{
-		{"UMM", "Surat umum/resmi", "Yth. (tujuan)\n\nDengan hormat,\n(isi)\n\nDemikian surat ini kami sampaikan. Terima kasih."},
-		{"UND", "Undangan", "Yth. (tujuan)\n\nDengan hormat,\nKami mengundang Bapak/Ibu pada (kegiatan) yang diselenggarakan HIMARU. Waktu dan tempat: (isi).\n\nDemikian undangan ini kami sampaikan. Terima kasih."},
-		{"SPN", "Permohonan sponsor", "Yth. (tujuan)\n\nDengan hormat,\nHIMARU akan menyelenggarakan (kegiatan). Sehubungan dengan itu kami memohon kesediaan Bapak/Ibu menjadi sponsor. Proposal terlampir.\n\nDemikian surat ini kami sampaikan. Terima kasih."},
-		{"PMH", "Permohonan izin/kegiatan", "Yth. (tujuan)\n\nDengan hormat,\nKami memohon izin dan dukungan untuk pelaksanaan (kegiatan). Rincian terlampir.\n\nDemikian permohonan ini kami sampaikan. Terima kasih."},
-		{"KET", "Surat keterangan", "Yang bertanda tangan di bawah ini menerangkan bahwa (nama) adalah anggota aktif HIMARU dan terlibat dalam (kegiatan).\n\nDemikian surat keterangan ini dibuat untuk dipergunakan sebagaimana mestinya."},
-	} {
-		DB.Exec("INSERT OR IGNORE INTO template(kode,nama,isi) VALUES(?,?,?)", t.Kode, t.Nama, t.Isi)
+func seed() error {
+	if err := seedUsers(); err != nil {
+		return err
 	}
 
-	DB.QueryRow("SELECT COUNT(*) FROM surat").Scan(&n)
+	for _, t := range defaultTemplates {
+		dbExec("INSERT INTO template(kode,nama,isi) VALUES(?,?,?) ON CONFLICT(kode) DO NOTHING", t.Kode, t.Nama, t.Isi)
+	}
+
+	var n int
+	dbQueryRow("SELECT COUNT(*) FROM surat").Scan(&n)
 	if n > 0 {
 		return nil
 	}
@@ -767,7 +1116,7 @@ func seed() error {
 		}
 		masukkan(s)
 	}
-	DB.Exec("UPDATE nomor SET terakhir=2 WHERE id=1")
+	dbExec("UPDATE nomor SET terakhir=2 WHERE id=1")
 	return nil
 }
 
@@ -812,8 +1161,8 @@ func stat(bulan, tahun string) Stat {
 			st.Ganda++
 		}
 	}
-	DB.QueryRow("SELECT terakhir FROM nomor WHERE id=1").Scan(&st.Terakhir)
-	DB.QueryRow("SELECT COUNT(*) FROM template").Scan(&st.Templat)
+	dbQueryRow("SELECT terakhir FROM nomor WHERE id=1").Scan(&st.Terakhir)
+	dbQueryRow("SELECT COUNT(*) FROM template").Scan(&st.Templat)
 	st.Terlewat = st.Terakhir - len(nums)
 	return st
 }
@@ -852,26 +1201,42 @@ func setujui(id int, jenis string) error {
 		return err
 	}
 	defer tx.Rollback()
+
 	now := time.Now()
 	var seq int
-	if _, err = tx.Exec("UPDATE nomor SET terakhir=terakhir+1 WHERE id=1"); err != nil {
-		return err
+	if isPostgres() {
+		// PostgreSQL mengunci baris id=1 secara eksklusif hingga Commit/Rollback.
+		if err = txQueryRow(tx, "UPDATE nomor SET terakhir=terakhir+1 WHERE id=1 RETURNING terakhir").Scan(&seq); err != nil {
+			return err
+		}
+	} else {
+		if _, err = txExec(tx, "UPDATE nomor SET terakhir=terakhir+1 WHERE id=1"); err != nil {
+			return err
+		}
+		if err = txQueryRow(tx, "SELECT terakhir FROM nomor WHERE id=1").Scan(&seq); err != nil {
+			return err
+		}
 	}
-	if err = tx.QueryRow("SELECT terakhir FROM nomor WHERE id=1").Scan(&seq); err != nil {
-		return err
-	}
+
 	no := fmt.Sprintf("%03d/%s/HIMARU/%s/%d", seq, jenis, romawi[now.Month()-1], now.Year())
-	res, err := tx.Exec("UPDATE surat SET nomor=?,status='Disetujui',diubah=? WHERE id=? AND status='Diajukan'", no, now.Format(time.RFC3339), id)
+	res, err := txExec(tx, "UPDATE surat SET nomor=?,status='Disetujui',diubah=? WHERE id=? AND status='Diajukan'", no, now.Format(time.RFC3339), id)
 	if err != nil {
 		return err
 	}
-	if n, _ := res.RowsAffected(); n == 0 {
+	n, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if n == 0 {
 		return fmt.Errorf("surat sudah diproses")
 	}
 	return tx.Commit()
 }
 
 func backupDB(destPath string) error {
+	if isPostgres() {
+		return fmt.Errorf("backup file .db hanya didukung pada mode SQLite lokal")
+	}
 	clean := filepath.Clean(destPath)
 	if strings.ContainsAny(clean, "\x00\r\n") {
 		return fmt.Errorf("path backup tidak valid")

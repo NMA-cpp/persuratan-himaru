@@ -121,7 +121,7 @@ func cleanupExpiredSessions() {
 		return
 	}
 	now := time.Now().Format(time.RFC3339)
-	if _, err := DB.Exec("DELETE FROM sesi WHERE dicabut=1 OR kedaluwarsa <= ?", now); err != nil {
+	if _, err := dbExec("DELETE FROM sesi WHERE dicabut=1 OR kedaluwarsa <= ?", now); err != nil {
 		log.Println("cleanup sesi:", err)
 	}
 }
@@ -138,7 +138,7 @@ func createSession(userID int) (rawToken, csrfToken string, exp time.Time, err e
 	}
 	now := time.Now()
 	exp = now.Add(sessionDuration())
-	_, err = DB.Exec(
+	_, err = dbExec(
 		"INSERT INTO sesi(token_hash, pengguna_id, csrf_token, dibuat, kedaluwarsa, dicabut) VALUES(?,?,?,?,?,0)",
 		hashToken(rawToken), userID, csrfToken, now.Format(time.RFC3339), exp.Format(time.RFC3339),
 	)
@@ -155,7 +155,7 @@ func getSessionUser(rawToken string) (*User, string, bool) {
 	var u User
 	var aktif, dicabut int
 	var csrf, expStr string
-	err := DB.QueryRow(`
+	err := dbQueryRow(`
 		SELECT p.id, p.nama, p.peran, p.username, p.aktif, s.csrf_token, s.kedaluwarsa, s.dicabut
 		FROM sesi s
 		JOIN pengguna p ON p.id = s.pengguna_id
@@ -179,7 +179,7 @@ func revokeSession(rawToken string) {
 	if rawToken == "" {
 		return
 	}
-	DB.Exec("UPDATE sesi SET dicabut=1 WHERE token_hash=?", hashToken(rawToken))
+	dbExec("UPDATE sesi SET dicabut=1 WHERE token_hash=?", hashToken(rawToken))
 }
 
 func currentUser(r *http.Request) *User {
@@ -390,7 +390,7 @@ func loginH(w http.ResponseWriter, r *http.Request) {
 	var id int
 	var nama, peran, hash string
 	var aktif int
-	err := DB.QueryRow(
+	err := dbQueryRow(
 		"SELECT id, nama, peran, password_hash, aktif FROM pengguna WHERE LOWER(username)=?",
 		username,
 	).Scan(&id, &nama, &peran, &hash, &aktif)

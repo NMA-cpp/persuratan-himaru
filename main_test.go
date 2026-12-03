@@ -1175,3 +1175,248 @@ func TestAuditFixesRegressionSuite(t *testing.T) {
 		t.Fatalf("expected Status Balasan header and sanitized formula in CSV export")
 	}
 }
+
+func loadDotEnvValue(key string) string {
+	if v := strings.TrimSpace(os.Getenv(key)); v != "" {
+		return v
+	}
+	raw, err := os.ReadFile(".env")
+	if err != nil {
+		return ""
+	}
+	for _, line := range strings.Split(string(raw), "\n") {
+		line = strings.TrimPrefix(line, "\ufeff")
+		line = strings.TrimSpace(line)
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		if strings.HasPrefix(line, "export ") {
+			line = strings.TrimSpace(strings.TrimPrefix(line, "export "))
+		}
+		if key == "DATABASE_URL" && (strings.HasPrefix(line, "postgres://") || strings.HasPrefix(line, "postgresql://")) {
+			return line
+		}
+		k, v, ok := strings.Cut(line, "=")
+		if ok && strings.TrimSpace(k) == key {
+			return strings.Trim(strings.TrimSpace(v), `"'`)
+		}
+	}
+	return ""
+}
+
+func TestPostgresMigrationIdempotent(t *testing.T) {
+	if os.Getenv("HIMARU_RUN_PG_MIGRATION_TEST") != "1" {
+		t.Skip("lewati tes integrasi PostgreSQL (setel HIMARU_RUN_PG_MIGRATION_TEST=1 untuk menjalankan)")
+	}
+	dsn := loadDotEnvValue("DATABASE_URL")
+	if dsn == "" {
+		t.Fatal("DATABASE_URL tidak ditemukan pada environment atau .env")
+	}
+	db, err := sql.Open("pgx", dsn)
+	if err != nil {
+		t.Fatal("gagal membuka koneksi PostgreSQL")
+	}
+	defer db.Close()
+
+	if err := migratePostgres(db); err != nil {
+		t.Fatalf("migratePostgres ke-1 gagal: %v", err)
+	}
+	if err := migratePostgres(db); err != nil {
+		t.Fatalf("migratePostgres ke-2 gagal (tidak idempotent): %v", err)
+	}
+
+	schema, err := auditPostgresSchema(db)
+	if err != nil {
+		t.Fatalf("auditPostgresSchema gagal: %v", err)
+	}
+	for _, tbl := range []string{"surat", "pengguna", "sesi", "template", "log", "riwayat_surat", "nomor"} {
+		if len(schema[tbl]) == 0 {
+			t.Fatalf("tabel %s tidak ditemukan setelah migrasi", tbl)
+		}
+	}
+
+	var tplCount int
+	if err := db.QueryRow("SELECT COUNT(*) FROM template").Scan(&tplCount); err != nil {
+		t.Fatalf("gagal memeriksa tabel template: %v", err)
+	}
+	if tplCount < len(defaultTemplates) {
+		t.Fatalf("expected minimal %d template bawaan, got %d", len(defaultTemplates), tplCount)
+	}
+
+	var terakhir int
+	if err := db.QueryRow("SELECT terakhir FROM nomor WHERE id=1").Scan(&terakhir); err != nil {
+		t.Fatalf("baris awal nomor(id=1) tidak ditemukan: %v", err)
+	}
+}
+
+func TestRebindQuery(t *testing.T) {
+	orig := currentDialect
+	defer func() { currentDialect = orig }()
+
+	currentDialect = dialectSQLite
+	q := "SELECT * FROM surat WHERE perihal='apa?' AND id=? AND status=?"
+	if got := rebindQuery(q); got != q {
+		t.Fatalf("SQLite query should not be modified, got %q", got)
+	}
+
+	currentDialect = dialectPostgres
+	want := "SELECT * FROM surat WHERE perihal='apa?' AND id=$1 AND status=$2"
+	if got := rebindQuery(q); got != want {
+		t.Fatalf("expected %q, got %q", want, got)
+	}
+
+	qEsc := "UPDATE surat SET catatan='it''s ok? -- not comment', pihak=? WHERE id=? /* ? */"
+	wantEsc := "UPDATE surat SET catatan='it''s ok? -- not comment', pihak=$1 WHERE id=$2 /* ? */"
+	if got := rebindQuery(qEsc); got != wantEsc {
+		t.Fatalf("expected %q, got %q", wantEsc, got)
+	}
+}
+
+func TestSetujuiRollbackDoesNotLeakNomor(t *testing.T) {
+	_, cleanup := setupTestApp(t)
+	defer cleanup()
+
+	var before int
+	if err := dbQueryRow("SELECT terakhir FROM nomor WHERE id=1").Scan(&before); err != nil {
+		t.Fatal(err)
+	}
+
+	now := time.Now()
+	id, err := masukkan(&Surat{
+		Arah:     "keluar",
+		Perihal:  "Uji rollback nomor",
+		Pihak:    "Mitra",
+		Jenis:    "UND",
+		Kegiatan: "HIMFEST",
+		Status:   "Draf", // bukan Diajukan
+		Dibuat:   now,
+		Diubah:   now,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if err := setujui(id, "UND"); err == nil {
+		t.Fatal("expected error when approving non-Diajukan surat")
+	}
+
+	var after int
+	if err := dbQueryRow("SELECT terakhir FROM nomor WHERE id=1").Scan(&after); err != nil {
+		t.Fatal(err)
+	}
+	if after != before {
+		t.Fatalf("nomor.terakhir leaked on rollback: before=%d after=%d", before, after)
+	}
+}
+
+func TestBackupDisabledInPostgresMode(t *testing.T) {
+	orig := currentDialect
+	defer func() { currentDialect = orig }()
+
+	currentDialect = dialectPostgres
+	if err := backupDB(filepath.Join(t.TempDir(), "should-not-exist.db")); err == nil {
+		t.Fatal("expected backupDB to return error in PostgreSQL mode")
+	}
+
+	req := httptest.NewRequest(http.MethodPost, "/backup", nil)
+	rec := httptest.NewRecorder()
+	backupH(rec, req)
+	if rec.Code != http.StatusNotImplemented {
+		t.Fatalf("expected 501 Not Implemented for backupH in PostgreSQL mode, got %d", rec.Code)
+	}
+}
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func TestSupabaseStorageAdapter(t *testing.T) {
+	stored := map[string][]byte{}
+	storedCT := map[string]string{}
+
+	client := &http.Client{
+		Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			rec := httptest.NewRecorder()
+			if r.Header.Get("Authorization") != "Bearer test-service-key" || r.Header.Get("apikey") != "test-service-key" {
+				http.Error(rec, "unauthorized", http.StatusUnauthorized)
+				return rec.Result(), nil
+			}
+			switch {
+			case r.Method == http.MethodPost && strings.HasPrefix(r.URL.Path, "/storage/v1/object/surat-himaru/"):
+				name := strings.TrimPrefix(r.URL.Path, "/storage/v1/object/surat-himaru/")
+				body, _ := io.ReadAll(r.Body)
+				stored[name] = body
+				storedCT[name] = r.Header.Get("Content-Type")
+				rec.WriteHeader(http.StatusOK)
+			case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/storage/v1/object/authenticated/surat-himaru/"):
+				name := strings.TrimPrefix(r.URL.Path, "/storage/v1/object/authenticated/surat-himaru/")
+				data, ok := stored[name]
+				if !ok {
+					http.NotFound(rec, r)
+					return rec.Result(), nil
+				}
+				rec.Header().Set("Content-Type", storedCT[name])
+				rec.Write(data)
+			case r.Method == http.MethodDelete && r.URL.Path == "/storage/v1/object/surat-himaru":
+				body, _ := io.ReadAll(r.Body)
+				for k := range stored {
+					if strings.Contains(string(body), k) {
+						delete(stored, k)
+						delete(storedCT, k)
+					}
+				}
+				rec.WriteHeader(http.StatusOK)
+			default:
+				http.NotFound(rec, r)
+			}
+			return rec.Result(), nil
+		}),
+	}
+
+	st := &supabaseStorage{
+		baseURL:        "https://example.supabase.co",
+		serviceRoleKey: "test-service-key",
+		bucket:         "surat-himaru",
+		client:         client,
+	}
+
+	if err := st.Save("../escape.pdf", []byte("bad"), "application/pdf"); err == nil {
+		t.Fatal("expected error for path traversal object name")
+	}
+
+	payload := []byte("%PDF-1.4 test")
+	if err := st.Save("1_123_abcd.pdf", payload, "application/pdf"); err != nil {
+		t.Fatalf("Save failed: %v", err)
+	}
+	got, ct, err := st.Read("1_123_abcd.pdf")
+	if err != nil {
+		t.Fatalf("Read failed: %v", err)
+	}
+	if !bytes.Equal(got, payload) || ct != "application/pdf" {
+		t.Fatalf("unexpected Read result: ct=%q len=%d", ct, len(got))
+	}
+	if err := st.Delete("1_123_abcd.pdf"); err != nil {
+		t.Fatalf("Delete failed: %v", err)
+	}
+	if _, _, err := st.Read("1_123_abcd.pdf"); !os.IsNotExist(err) {
+		t.Fatalf("expected os.ErrNotExist after Delete, got %v", err)
+	}
+}
+
+func TestServerPort(t *testing.T) {
+	t.Setenv("PORT", "")
+	t.Setenv("HIMARU_PORT", "")
+	if got := serverPort(); got != "8080" {
+		t.Fatalf("expected fallback 8080, got %q", got)
+	}
+
+	t.Setenv("HIMARU_PORT", "9090")
+	if got := serverPort(); got != "9090" {
+		t.Fatalf("expected HIMARU_PORT 9090, got %q", got)
+	}
+
+	t.Setenv("PORT", "10000")
+	if got := serverPort(); got != "10000" {
+		t.Fatalf("expected PORT 10000 to take precedence, got %q", got)
+	}
+}
